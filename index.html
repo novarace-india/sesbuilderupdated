@@ -258,6 +258,12 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
       <div id="lrContests" class="agchips"></div>
       <div id="lrContestNote" class="small" style="margin-top:8px"></div>
     </div>
+    <div class="card hidden" id="lrCheckCard">
+      <h3>Course check</h3>
+      <p class="small" style="margin:-6px 0 10px">The lists take every split, distance, timing point and age group from RaceResult. These look wrong there and would show wrong pace, labels or podiums:</p>
+      <div id="lrCheck"></div>
+      <div class="row" style="gap:10px;margin-top:10px"><button class="btn" id="lrFixDist" type="button">Fix distances in RaceResult</button><span class="small" id="lrFixMsg"></span></div>
+    </div>
     <div class="card">
       <h3>Sport</h3>
       <div class="toggle" id="lrSport"><button data-v="running">Running</button><button data-v="cycling">Cycling</button><button data-v="fitness">Fitness race</button><button data-v="relay">Relay</button></div>
@@ -1568,6 +1574,68 @@ function listContests() {
   return S.rr.contests.slice().sort((a, b) => a.OrderPos - b.OrderPos || a.ID - b.ID).map(c => ({id: c.ID, name: c.Name, short: c.NameShort || c.Name,
     timed: !!S.lrTimed[c.ID], splits: rrSplitsOf(c.ID).map(s => s.Name)}));
 }
+/* ---------- course check: what the lists will read from RaceResult ----------
+   Per timed contest, in course order: distances must grow from 0 at the start to the contest length at
+   the finish, and agree with the split's label ("2.5 km"); every split needs a timing point; the
+   contest needs age groups for age-group podiums. Distances that can be worked out for certain
+   (the label's km, the contest length at the finish) can be written back with one click. */
+const unitM = (v, u) => { u = String(u || "m").toLowerCase(); v = +v || 0; return u === "km" ? v * 1000 : u.startsWith("mi") ? v * 1609.344 : v };
+function kmFromText(t) { const m = /(\d+(?:[.,]\d+)?)\s*(km|k)\b/i.exec(String(t || "")); return m ? +m[1].replace(",", ".") * 1000 : null }
+function courseCheck(ags) {   // ags: the complete age-group list (readEventRaw) — without it age groups are not checked
+  if (S.mode === "setup") return [];
+  const out = [];
+  listContests().filter(c => c.timed).forEach(lc => {
+    const c = S.rr.contests.find(x => x.ID === lc.id), sp = rrSplitsOf(lc.id);
+    if (sp.length < 2) return;
+    const len = unitM(c.Length, c.LengthUnit), cum = {}; let prev = 0;
+    const rows = sp.map((s, i) => {
+      const seg = unitM(s.Distance, s.DistanceUnit), from = +s.DistanceFrom || 0;
+      const d = from === 0 ? seg : from === -1 ? prev + seg : (cum[s.DistanceFrom] || 0) + seg;
+      cum[s.ID] = d; prev = d;
+      const last = i === sp.length - 1;
+      const want = i === 0 ? 0 : last && len > 0 ? len : kmFromText(s.Label) ?? kmFromText(s.Name);
+      return {s, d: Math.round(d), want: want == null ? null : Math.round(want), first: i === 0, last};
+    });
+    const issues = [];
+    let bad = false;
+    rows.forEach((r, i) => {
+      const nm = r.s.Label && r.s.Label !== r.s.Name ? `${r.s.Name} (${r.s.Label})` : r.s.Name;
+      if (!r.first && r.want != null && Math.abs(r.d - r.want) > Math.max(50, r.want * 0.01)) { bad = true;
+        issues.push(`${nm}: distance is ${r.d} m, should be ${r.want} m${r.last && len > 0 ? " (contest length)" : ""}`); }
+      else if (!r.first && i > 0 && r.d <= rows[i - 1].d) { bad = true; issues.push(`${nm}: distance ${r.d} m is not past the split before it (${rows[i - 1].d} m)`); }
+      if (!String(r.s.TimingPoint || "").trim()) issues.push(`${nm}: no timing point, so it never gets a time`);
+    });
+    if (!(len > 0)) issues.push(`contest length is not set (Contests → Length), so the finish distance can't be checked`);
+    if (ags && !ags.some(a => (+a.AGSet || 1) === 1 && (a.Contest === lc.id || a.Contest === 0))) issues.push(`no age groups, so there is no age-group podium or age-group filter`);
+    // fixable when every distance problem has a certain value and the result runs upward
+    const fixed = rows.map(r => r.want != null && (r.first || Math.abs(r.d - r.want) > Math.max(50, r.want * 0.01) || r.last) ? r.want : r.d);
+    const fixable = bad && fixed.every((d, i) => i === 0 || d > fixed[i - 1]);
+    if (issues.length) out.push({id: lc.id, name: lc.name, issues, bad, fixable, fix: rows.map((r, i) => ({id: r.s.ID, m: fixed[i]}))});
+  });
+  return out;
+}
+function renderCourseCheck() {
+  const res = courseCheck(), card = $("#lrCheckCard");
+  card.classList.toggle("hidden", !res.length);
+  if (!res.length) return;
+  $("#lrCheck").innerHTML = res.map(r => `<div style="margin-bottom:8px"><b>${esc(r.name)}</b>${r.bad && !r.fixable ? ' <span class="pill bad">fix by hand in RaceResult</span>' : ""}<ul style="margin:4px 0 0 18px;padding:0">${r.issues.map(t => `<li class="small">${esc(t)}</li>`).join("")}</ul></div>`).join("");
+  const fx = res.filter(r => r.fixable);
+  $("#lrFixDist").classList.toggle("hidden", !fx.length);
+  $("#lrFixDist").textContent = `Fix distances in RaceResult (${fx.map(r => r.name).join(", ")})`;
+}
+$("#lrFixDist").onclick = async () => {
+  const fx = courseCheck().filter(r => r.fixable); if (!fx.length) return;
+  const btn = $("#lrFixDist"); btn.disabled = true; $("#lrFixMsg").textContent = "Saving…";
+  try {
+    const all = await api("splits/get");   // RR wants the full array; only these contests' timing splits change
+    const byId = new Map(fx.flatMap(r => r.fix).map(f => [f.id, f.m]));
+    all.forEach(s => { if (byId.has(s.ID)) { s.Distance = byId.get(s.ID); s.DistanceUnit = "m"; s.DistanceFrom = 0 } });
+    await api("splits/save", {}, all);
+    S.rr.splits = await api("splits/get");
+    $("#lrFixMsg").textContent = `✓ Distances set for ${fx.map(r => r.name).join(", ")} (from the start, in metres).`;
+  } catch (e) { $("#lrFixMsg").textContent = "✖ " + e.message }
+  btn.disabled = false; renderCourseCheck();
+};
 function bindToggle(id, key, after) {
   $$(`#${id} button`).forEach(b => b.onclick = () => { S.lr[key] = b.dataset.v; if (key === "team") S.lr.teamTouched = true; renderLists(); after && after() });
 }
@@ -1581,6 +1649,7 @@ function renderLists() {
     ? `<span class="pill ${c.timed ? "acc" : ""}">${esc(c.name)} · ${c.timed ? `timed, ${c.splits.length} splits` : "not timed"}</span>`
     : `<label class="pill ${c.timed ? "acc" : ""}" style="cursor:pointer;padding:5px 11px"><input type="checkbox" data-id="${c.id}" ${c.timed ? "checked" : ""} style="margin:0 6px 0 0;vertical-align:-2px">${esc(c.name)} · ${c.splits.length} split${c.splits.length === 1 ? "" : "s"}</label>`).join("");
   $$("#lrContests input").forEach(b => b.onchange = () => { S.lrTimed[+b.dataset.id] = b.checked; renderLists(); updateFoot() });
+  renderCourseCheck();
   const few = cs.filter(c => c.timed && c.splits.length < 2);
   $("#lrContestNote").textContent = S.mode === "setup" ? "Timed or not timed is set on the Contests step." :
     few.length ? `${few.map(c => c.name).join(", ")}: fewer than 2 splits, so no split lists or finisher messages.` : "Tick a contest to switch it.";
@@ -1994,6 +2063,8 @@ async function runListsAndMessages(step) {
     await step("Read the event's contests, splits, age groups, rankings and lists", async () => { raw = await readEventRaw(); return `${raw.contests.length} contests, ${raw.splits.length} splits, ${Object.keys(raw.lists).length} lists` });
     const timed = {};
     if (S.mode === "setup") S.contests.forEach(c => timed[c.id] = !!c.timed); else Object.assign(timed, S.lrTimed || {});
+    if (S.mode !== "setup") { S.rr.splits = raw.splits; S.rr.contests = raw.contests;
+      courseCheck(raw.agegroups).forEach(r => r.issues.forEach(t => log(`⚠ ${r.name}: ${t}`, "warn"))); }
     let pk;
     await step("Make the lists", async () => {
       pk = JSON.parse(NR.build(JSON.stringify(raw), JSON.stringify({timed, sport: S.lr.sport || "running", podium: S.lr.podium, depth: S.lr.depth, team: S.lr.team === "yes",
