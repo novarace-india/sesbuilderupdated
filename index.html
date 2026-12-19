@@ -1905,7 +1905,7 @@ async function readEventRaw() {
 
 /* ---------- write the engine's pack into RaceResult ---------- */
 async function applyPack(raw, pk, step) {
-  const R = {listsNew: 0, listsUpd: 0, kept: [], presenters: [], rankings: [], agFilter: "", agById: [], udfs: 0, fields: [], backup: 0, backupReplaced: 0, teamGone: [], teamKept: [], deleted: []};
+  const R = {listsNew: 0, listsUpd: 0, kept: [], presenters: [], rankings: [], agFilter: "", agById: [], udfs: 0, fields: [], backup: 0, backupReplaced: 0, teamGone: [], teamKept: [], deleted: [], agMerged: [], agKept: ""};
   const m = pk.m;
   const haveList = new Map(Object.keys(raw.lists).map(n => [n.toLowerCase(), n]));
   // lists this builder wrote before (marked "RR14 Builder", or remembered in the setting NR_BuilderLists) are updated; any other list is yours and kept
@@ -1998,6 +1998,8 @@ async function applyPack(raw, pk, step) {
     await api("settings/savesetting", {name: "NR_BuilderLists"}, JSON.stringify(remember));
     log(`✓ Output lists: ${R.listsNew} new, ${R.listsUpd} updated from an earlier build${R.kept.length ? `, ${R.kept.length} of yours kept (same name)` : ""}`, "ok");
   }
+  // 5b · one age-group ranking only: RaceResult's own AgeGroupRank goes, everything reads AgeGroupRank1
+  await mergeAgeGroupRank(raw, R, step);
   // 6 · LED presenters (Presenter_NR_Live_<contest> + PresentersOrder; the URL key of an earlier version is kept)
   if (pk.presenters.length) {
     const names = [];
@@ -2017,6 +2019,53 @@ async function applyPack(raw, pk, step) {
   // 7 · no team results: team lists + team certificate, then every team score nothing reads any more
   if (!S.lr.on || S.lr.team !== "yes") await removeTeam(raw, R, step);
   return R;
+}
+// A new RaceResult event already has a ranking "AgeGroupRank"; the lists here (and the website upload) use "AgeGroupRank1".
+// Two age-group rankings can disagree (the podium rule is set on AgeGroupRank1 only), so everything that reads the old
+// one is pointed to AgeGroupRank1 and the old one is removed. It stays if something that can't be changed here still reads it.
+const AG_OLD = /\bAgeGroupRank(?!\w)/gi, AG_OLD_BR = /([\[{]\s*)AgeGroupRank(?!\w)/gi;
+// column titles are text: "Live AgeGroupRank" is a column name the website import reads, only a [field] inside a title is changed
+const AG_TEXT_KEYS = new Set(["Label", "Label2", "ListName", "Name", "Title", "Note", "GroupFilterLabel", "HeadLine1", "HeadLine2"]);
+function toAgRank1(v, key) {
+  if (typeof v === "string") return AG_TEXT_KEYS.has(key) ? v.replace(AG_OLD_BR, "$1AgeGroupRank1") : v.replace(AG_OLD, "AgeGroupRank1");
+  if (Array.isArray(v)) return v.map(x => toAgRank1(x, key));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toAgRank1(x, k)]));
+  return v;
+}
+async function mergeAgeGroupRank(raw, R, step) {
+  const ranks = await api("ranks/get") || [], byName = n => ranks.find(r => String(r.Name).toLowerCase() === n);
+  const old = byName("agegrouprank");
+  if (!old || !byName("agegrouprank1")) return;
+  // a ranking of the same name that ranks something else (e.g. a second age-group set) is not ours to merge
+  const grp = r => (r.Group || []).filter(Boolean).map(x => String(x).toUpperCase().replace(/[\[\]]/g, "").replace(/^AGEGROUP1?\.(ID|NAME)$/, "AG")).sort().join("|");
+  if (grp(old) !== grp(byName("agegrouprank1"))) { R.agKept = "AgeGroupRank groups differently from AgeGroupRank1"; log(`⚠ AgeGroupRank kept: it groups by ${(old.Group || []).filter(Boolean).join(", ")}`, "warn"); return }
+  const changed = v => { const n = toAgRank1(v); return JSON.stringify(n) === JSON.stringify(v) ? null : n };
+  await step("One age-group ranking: move everything from AgeGroupRank to AgeGroupRank1", async () => {
+    for (const n of await api("lists/names") || []) {
+      const o = await api("lists/get", {name: n, noTranslate: 1}), x = o && typeof o === "object" ? changed(o) : null;
+      if (x) { await api("lists/save", {noTranslate: 1}, x); R.agMerged.push(n) }
+    }
+    const udfs = changed(await api("userdefinedfields/get") || []); if (udfs) { await api("userdefinedfields/set", {}, udfs); R.agMerged.push("user-defined fields") }
+    const res = changed(await api("results/get") || []); if (res) { await api("results/save", {}, res); R.agMerged.push("special results") }
+    for (const e of await api("exporters/get") || []) { const x = changed(e); if (x) { await api("exporters/save", {}, x); R.agMerged.push("exporter " + e.Name) } }
+    for (const p of raw.presenters) {
+      const k = "Presenter_" + p, v = (await api("settings/getsettings", {names: k}) || {})[k]; if (!v) continue;
+      const x = changed(typeof v === "string" ? JSON.parse(v) : v); if (x) { await api("settings/savesetting", {name: k}, JSON.stringify(x)); R.agMerged.push("presenter " + p) }
+    }
+    return R.agMerged.length ? R.agMerged.join(", ") : "nothing used AgeGroupRank";
+  });
+  // read back; certificates and message templates are only checked
+  const left = [], uses = (n, o) => { if (changed(o)) left.push(n) };
+  for (const n of await api("lists/names") || []) uses("list " + n, await api("lists/get", {name: n, noTranslate: 1}));
+  for (const n of await api("certificates/names") || []) uses("certificate " + n, await api("certificates/get", {name: n}));
+  for (const n of await api("emailtemplates/names") || []) uses("template " + n, await api("emailtemplates/get", {name: n}));
+  uses("team scores", raw.teams);
+  if (left.length) { R.agKept = left.join(", "); log(`⚠ AgeGroupRank kept, still used by: ${R.agKept}. Change these to AgeGroupRank1, then build again.`, "warn"); return }
+  await step("Remove the second age-group ranking (AgeGroupRank)", async () => {
+    const rest = changed(ranks.filter(r => r !== old)); if (rest) await api("ranks/save", {}, rest);
+    await api("ranks/delete", {ID: old.ID});   // ranks/save only adds and updates
+    if ((await api("ranks/get") || []).some(r => String(r.Name).toLowerCase() === "agegrouprank")) throw new Error("RaceResult still has AgeGroupRank after deleting it");
+  });
 }
 async function removeTeam(raw, R, step) {
   const lists = await api("lists/names") || [];
@@ -2088,8 +2137,13 @@ async function runListsAndMessages(step) {
     let raw;
     await step("Read the event's contests, splits, age groups, rankings and lists", async () => { raw = await readEventRaw(); return `${raw.contests.length} contests, ${raw.splits.length} splits, ${Object.keys(raw.lists).length} lists` });
     const timed = {};
-    if (S.mode === "setup") S.contests.forEach(c => timed[c.id] = !!c.timed); else Object.assign(timed, S.lrTimed || {});
-    if (S.mode !== "setup") { S.rr.splits = raw.splits; S.rr.contests = raw.contests;
+    if (S.mode === "setup") S.contests.forEach(c => timed[c.id] = !!c.timed); else {
+      S.rr.splits = raw.splits; S.rr.contests = raw.contests;
+      listContests().forEach(c => timed[c.id] = c.timed);   // also fills the default when the Lists step was not opened
+    }
+    // without a timed contest the build would delete every per-contest list made earlier
+    if (!Object.values(timed).some(Boolean)) throw new Error("No contest is marked as timed, so no lists were changed. Tick the timed contests on the Lists step.");
+    if (S.mode !== "setup") {
       courseCheck(raw.agegroups).forEach(r => r.issues.forEach(t => log(`⚠ ${r.name}: ${t}`, "warn"))); }
     let pk;
     await step("Make the lists", async () => {
@@ -2125,7 +2179,7 @@ async function verifyListsAndMessages(out) {
     rows.push([`${want.length - miss.length} of ${want.length}`, "output lists in RaceResult", `${L.listsNew} new · ${L.listsUpd} updated · ${out.pack.timerLists} in 00-Timer${L.kept.length ? ` · ${L.kept.length} of yours kept: ${L.kept.slice(0, 4).join(", ")}${L.kept.length > 4 ? " …" : ""}` : ""}`]);
     const pres = String(st.PresentersOrder || "").split(/\r?\n/);
     if (L.presenters.length) rows.push([L.presenters.filter(p => pres.includes(p)).length, "LED presenters", L.presenters.join(", ")]);
-    rows.push([(ranks || []).length, "rankings", [L.rankings.length ? "added " + L.rankings.join(", ") : "", L.agFilter ? "age-group podium rule: " + L.agFilter : "", L.agById.length ? "age groups ranked by ID" : ""].filter(Boolean).join(" · ") || "already right"]);
+    rows.push([(ranks || []).length, "rankings", [L.rankings.length ? "added " + L.rankings.join(", ") : "", L.agFilter ? "age-group podium rule: " + L.agFilter : "", L.agById.length ? "age groups ranked by ID" : "", L.agKept ? "AgeGroupRank kept: " + L.agKept : "one age-group ranking (AgeGroupRank1)"].filter(Boolean).join(" · ")]);
     if (L.udfs || L.fields.length) rows.push([L.udfs + L.fields.length, "formula / additional fields", [L.udfs ? `${L.udfs} TM_ formulas` : "", ...L.fields].filter(Boolean).join(", ")]);
     if (L.backupRemoved) rows.push([L.backupRemoved, "backup results removed", "switched off"]);
     if (L.backup) rows.push([L.backup, "backup results", `group “${out.pack.bkGroup}”${L.backupReplaced ? `, replacing ${L.backupReplaced} from an earlier build` : ""} · recalculate once in RaceResult`]);
