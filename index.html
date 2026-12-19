@@ -303,7 +303,8 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
 <!-- STEP 6 — MESSAGES -->
 <section class="step" id="s6">
   <h2>Finisher SMS &amp; WhatsApp</h2>
-  <p class="lead">When a runner finishes with every split read, RaceResult sends them an SMS and a WhatsApp finisher badge, once each. Your templates from the Lions Club Vision Run are the defaults.</p>
+  <p class="lead">When a runner finishes with every split read, RaceResult sends them an SMS and a WhatsApp finisher badge, once each. The web addresses are the ones from your Sarjapura Run 2026 event.</p>
+  <div class="card"><button class="btn" id="msgCopy">Copy keys from an open event</button> <span class="small" id="msgCopyInfo">Reads the mTalkz key, sender ID and NovaRace key from another event open in RaceResult. The event ID is never copied.</span></div>
   <div class="card">
     <label class="row" style="gap:10px;margin-bottom:12px"><input type="checkbox" id="smsOn" checked> <b>SMS</b> <span class="small">through mTalkz · template “FinisherSMSThroughMtalkzAPI”</span></label>
     <div id="smsBody">
@@ -318,15 +319,15 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
   <div class="card">
     <label class="row" style="gap:10px;margin-bottom:12px"><input type="checkbox" id="waOn" checked> <b>WhatsApp finisher badge</b> <span class="small">through NovaRace · template “FinisherBadge_Whatsapp”</span></label>
     <div id="waBody" class="row">
-      <label class="f">NovaRace event link name <input type="text" id="waSlug" style="width:300px" placeholder="lions-club-vision-run-2026-1"></label>
-      <label class="f grow">Event key <input type="text" id="waKey" placeholder="from the NovaRace finisher-communication link"></label>
+      <label class="f">NovaRace event ID <input type="text" id="waSlug" style="width:300px" placeholder="the-sarjapura-run-2026-1"></label>
+      <label class="f grow">NovaRace key <input type="text" id="waKey" placeholder="from the NovaRace finisher-communication link"></label>
     </div>
-    <p class="small" style="margin:8px 0 0">Both come from the event's NovaRace link: <code>novarace.in/api/finisher-communication/<b>link-name</b>/all?key=<b>key</b></code>. Every event has its own.</p>
+    <p class="small" style="margin:8px 0 0">Both come from the event's NovaRace link: <code>novarace.in/api/finisher-communication/<b>event-id</b>/whatsapp?key=<b>key</b></code>. The event ID is different for every event, so check it each time. The key is remembered in this browser; correct it here if NovaRace gave this event its own key.</p>
   </div>
   <details class="card"><summary>Exact web addresses RaceResult calls (advanced)</summary>
     <label class="f" style="margin-top:12px">SMS <textarea id="smsUrl" rows="3" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
     <label class="f" style="margin-top:10px">WhatsApp <textarea id="waUrl" rows="5" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
-    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{SLUG}</code> <code>{KEY}</code> <code>{EVENT}</code> are filled from the fields above. <button class="link" id="msgReset">Back to the Lions templates</button></p>
+    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{SLUG}</code> <code>{KEY}</code> <code>{EVENT}</code> are filled from the fields above. <button class="link" id="msgReset">Back to the standard templates</button></p>
   </details>
   <div class="card">
     <h3>Exporters, one per contest and channel</h3>
@@ -434,6 +435,7 @@ function canNext() {
     case 1: return S.event ? "" : "Pick an event first.";
     case 2: { if (!S.contests.length) return "Add at least one contest.";
       if (S.contests.some(c => !c.name.trim())) return "Every contest needs a name.";
+      { const c = S.mode === "setup" && S.contests.find(c => c.timed && !(dispName(c).trim() && dispDist(c).trim())); if (c) return `${c.name.trim()}: fill in DisplayName and Distance (the WhatsApp badge shows them).`; }
       const names = S.contests.map(c => c.name.trim().toLowerCase());
       if (new Set(names).size !== names.length) return "Two contests have the same name.";
       if (S.mode === "update") return "";
@@ -492,7 +494,7 @@ async function findEvents() {
 }
 async function pickEvent(ev, card) {
   $$(".ev").forEach(x => x.classList.remove("sel")); card && card.classList.add("sel");
-  S.eventId = ev.ID; S.event = null; S.known = {};
+  S.eventId = ev.ID; S.event = null; S.known = {}; S.msg.waSlug = "";
   $("#evMsg").innerHTML = "<div class='muted'>Reading event…</div>";
   try {
     let [contests, timingpoints, splits, fields, agegroups, settings, count] = await Promise.all([
@@ -853,10 +855,17 @@ function niceName(s) {
 }
 function shortName(n, km) { return km ? (Number.isInteger(km) ? km + "K" : (+km).toFixed(1) + "K") : n.split(" ")[0] }
 // ---- contests are defined by the user (or come from RaceResult) ----
+// RaceResult → Contest → User Defined Attributes. The WhatsApp exporter reads them as [CONTEST.DisplayName] and [CONTEST.DISTANCE].
+// Until you type your own (c.dn / c.dt undefined) they follow the contest name and the distance.
+function attrsOf(raw) { try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {} } catch (e) { return {} } }
+const distText = km => km ? +(+km).toFixed(1) + "KM" : "";
+const dispName = c => c.dn !== undefined ? c.dn : c.name.trim();
+const dispDist = c => c.dt !== undefined ? c.dt : distText(c.km);
 function nextContestId() { return Math.max(0, ...V().contests.map(c => c.ID), ...S.contests.map(c => c.id)) + 1 }
 function initContests() {
   S.contests = V().contests.slice().sort((a, b) => a.OrderPos - b.OrderPos).map(x => ({id: x.ID, existingId: x.ID, name: x.Name,
-    km: x.Length ? (x.LengthUnit === "km" ? x.Length : x.Length / 1000) : 0, timed: V().splits.some(sp => sp.Contest === x.ID), gun: secToHM(x.StartTime)}));
+    km: x.Length ? (x.LengthUnit === "km" ? x.Length : x.Length / 1000) : 0, timed: V().splits.some(sp => sp.Contest === x.ID), gun: secToHM(x.StartTime),
+    dn: attrsOf(x.Attributes).DisplayName || undefined, dt: attrsOf(x.Attributes).Distance || undefined}));
   S.catMap = {};
 }
 function addContest(name, km, timed) {
@@ -896,6 +905,11 @@ function renderContests() {
         ${c.timed ? `<label class="f">Gun time <input type="time" data-f="gun" value="${c.gun}" style="width:120px" ${dis}></label>` : ""}
         ${c.existingId ? "" : `<button class="x" title="Remove contest">×</button>`}
       </div>
+      ${c.timed ? `<div class="top" style="margin-top:8px">
+        <label class="f grow">DisplayName <input type="text" data-f="dn" value="${esc(dispName(c))}" placeholder="e.g. 10K Timed" ${dis}></label>
+        <label class="f">Distance <input type="text" data-f="dt" value="${esc(dispDist(c))}" placeholder="e.g. 10KM" style="width:110px" ${dis}></label>
+        <span class="small" style="align-self:end;padding-bottom:9px">shown on the WhatsApp finisher badge</span>
+      </div>` : ""}
       <div class="small" style="margin-top:6px">ID <b>${c.id}</b>${c.existingId ? " · already in RaceResult" + (locked ? " (kept as it is)" : " (will be updated)") : ""}${n !== null ? ` · ${n} runners mapped` : ""}</div></div>`);
     d.querySelectorAll("[data-f]").forEach(inp => {
       const f = inp.dataset.f;
@@ -904,6 +918,8 @@ function renderContests() {
         inp.oninput = () => {
           if (f === "km") { c.km = parseFloat(inp.value) || 0; c.kmTouched = true }
           else c[f] = inp.value;
+          if (f === "name" && c.dn === undefined) { const x = d.querySelector('[data-f="dn"]'); if (x) x.value = dispName(c) }
+          if (f === "km" && c.dt === undefined) { const x = d.querySelector('[data-f="dt"]'); if (x) x.value = dispDist(c) }
           updateFoot();
         };
         // after typing a name like "21.1K Half Marathon" or "3K Fun Run": fill distance / timed unless set by hand
@@ -1316,6 +1332,7 @@ function buildPlan() {
       Sort1: "", Sort2: "", Sort3: "", Sort4: "", SortDesc1: false, SortDesc2: false, SortDesc3: false, SortDesc4: false, Inactive: false};
     Object.assign(base, {ID: c.id, Name: c.name.trim(), NameShort: shortName(c.name, c.km), Length: Math.round((c.km || 0) * 1000),
       StartTime: gun, TimeDifference: gun, TimingMode: c.timed ? +$("#timeMode").value : 0, OrderPos: ex ? ex.OrderPos : (i + 1) * 1000});
+    if (c.timed) base.Attributes = JSON.stringify(Object.assign(attrsOf(base.Attributes), {DisplayName: dispName(c).trim(), Distance: dispDist(c).trim()}));
     plan.contests.push({oldid: ex ? ex.ID : undefined, body: base});
   });
   if (upd) return plan;
@@ -1700,19 +1717,21 @@ $("#lrDepth").onchange = e => { S.lr.depth = Math.min(10, Math.max(1, Math.round
 
 /* ==================================================================
    STEP 6 — FINISHER SMS & WHATSAPP
-   Defaults = the templates and exporters of the Lions Club Vision Run 2026 event.
+   Defaults = the templates and exporters of the Sarjapura Run 2026 production event.
    ================================================================== */
 const MSG_DEFAULT = {
   smsKey: ""   /* never put a real key here: this file is public */, smsSender: "NOVARM",
   smsText: "Congratulations, [FLNAME]! You've successfully completed the {EVENT}. BIB : [BIB] Distance: [CONTEST.NAME] Time: [Finish.CHIP.TEXT](PROVISIONAL) -Novarace",
   smsUrl: "https://msgn.mtalkz.com/api?apikey={APIKEY}&senderid={SENDER}&number=[CELLPHONE]&message={MESSAGE}&format=json",
-  waUrl: "https://www.novarace.in/api/finisher-communication/{SLUG}/all?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
+  waUrl: "https://www.novarace.in/api/finisher-communication/{SLUG}/whatsapp?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
 };
 const TPL_SMS = "FinisherSMSThroughMtalkzAPI", TPL_WA = "FinisherBadge_Whatsapp";
 const FLAG_SMS = "FINISHER_SMS_SENT", FLAG_WA = "FINISHER_BADGE_SENT";
-// gateway settings are the same for every event → remembered; link name and key are per event → not
-const MSG_KEEP = ["smsKey", "smsSender", "smsText", "smsUrl", "waUrl"];
+// keys and gateway settings are remembered in this browser; the NovaRace event ID is per event → asked every time
+const MSG_KEEP = ["smsKey", "smsSender", "smsText", "smsUrl", "waKey", "waUrl"];
 S.msg = Object.assign({sms: true, wa: true, waSlug: "", waKey: ""}, MSG_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem("nr_msg") || "{}") } catch (e) { return {} } })());
+// addresses remembered by an older version end in /all
+S.msg.waUrl = S.msg.waUrl.replace("/{SLUG}/all?", "/{SLUG}/whatsapp?");
 function saveMsg() { localStorage.setItem("nr_msg", JSON.stringify(Object.fromEntries(MSG_KEEP.map(k => [k, S.msg[k]])))) }
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function eventNameNow() { return (S.mode === "setup" ? $("#evName").value.trim() : "") || S.event?.EventName || "" }
@@ -1721,8 +1740,8 @@ function msgErrors() {
   if (m.sms && !m.smsKey.trim()) e.push("Enter the mTalkz API key, or switch SMS off.");
   if (m.sms && !m.smsSender.trim()) e.push("Enter the SMS sender ID.");
   if (m.sms && /[&#]/.test(m.smsText)) e.push("The SMS message can't contain & or # (they break the web address). Write “and” instead.");
-  if (m.wa && !m.waSlug.trim()) e.push("Enter the NovaRace event link name, or switch WhatsApp off.");
-  if (m.wa && !m.waKey.trim()) e.push("Enter the NovaRace event key for WhatsApp, or switch WhatsApp off.");
+  if (m.wa && !m.waSlug.trim()) e.push("Enter the NovaRace event ID, or switch WhatsApp off.");
+  if (m.wa && !m.waKey.trim()) e.push("Enter the NovaRace key for WhatsApp, or switch WhatsApp off.");
   return e;
 }
 function msgSummary() { const m = S.msg; return [m.sms && "SMS", m.wa && "WhatsApp"].filter(Boolean).join(" + ") || "No finisher messages" }
@@ -1745,7 +1764,6 @@ function exporterPlan(contests) {
 }
 function renderMessages() {
   const m = S.msg;
-  if (!m.waSlug) m.waSlug = slugify(eventNameNow());
   $("#smsOn").checked = m.sms; $("#waOn").checked = m.wa;
   $("#smsBody").classList.toggle("hidden", !m.sms); $("#waBody").classList.toggle("hidden", !m.wa);
   [["smsKey", "smsKey"], ["smsSender", "smsSender"], ["smsText", "smsText"], ["waSlug", "waSlug"], ["waKey", "waKey"], ["smsUrl", "smsUrl"], ["waUrl", "waUrl"]].forEach(([id, k]) => { if (document.activeElement !== $("#" + id)) $("#" + id).value = m[k] });
@@ -1753,10 +1771,12 @@ function renderMessages() {
   $("#smsLen").textContent = `About ${txt.length + 25} characters with a name and time filled in${txt.length + 25 > 160 ? " (more than one SMS)" : ""}.`;
   const cs = listContests().filter(c => c.timed);
   const ex = exporterPlan(cs);
+  const noAttr = S.mode === "lists" && m.wa ? cs.filter(c => { const a = attrsOf((S.rr.contests.find(x => x.ID === c.id) || {}).Attributes); return !(a.DisplayName && a.Distance) }) : [];
   const nonFin = cs.filter(c => c.splits.length && !/^finish$/i.test(c.splits[c.splits.length - 1]));
   $("#expPreview").innerHTML = ex.length ? `<tr><th>Exporter</th><th>Sends when</th><th>Template</th></tr>` + ex.map(x => `<tr><td><b>${esc(x.Name)}</b></td><td><code>${esc(x.Filter)}</code></td><td class="small">${esc(x.Destination)}</td></tr>`).join("")
     + (nonFin.length ? `<tr><td colspan="3" class="small" style="color:var(--warn)">${esc(nonFin.map(c => c.name).join(", "))}: last split isn't called “Finish”. The templates read <code>[Finish.CHIP.TEXT]</code>; edit them under “advanced” if needed.</td></tr>` : "")
     : `<tr><td class="small">${m.sms || m.wa ? "No timed contest with at least 2 splits, so no exporters." : "Finisher messages are off."}</td></tr>`;
+  if (noAttr.length) $("#expPreview").insertAdjacentHTML("beforeend", `<tr><td colspan="3" class="small" style="color:var(--warn)">${esc(noAttr.map(c => c.name).join(", "))}: no DisplayName / Distance, so the WhatsApp badge has no category or distance. Add both in RaceResult: Contests → User Defined Attributes.</td></tr>`);
   const errs = msgErrors();
   updateFoot();
   return errs;
@@ -1765,7 +1785,23 @@ function renderMessages() {
   $("#" + id).addEventListener("input", e => { S.msg[k] = e.target.value; if (MSG_KEEP.includes(k)) saveMsg(); renderMessages() }));
 $("#smsOn").onchange = e => { S.msg.sms = e.target.checked; renderMessages() };
 $("#waOn").onchange = e => { S.msg.wa = e.target.checked; renderMessages() };
-$("#msgReset").onclick = () => { MSG_KEEP.filter(k => k !== "smsKey").forEach(k => S.msg[k] = MSG_DEFAULT[k]); saveMsg(); renderMessages() };
+$("#msgCopy").onclick = async () => {
+  const info = $("#msgCopyInfo"), b = $("#msgCopy"); b.disabled = true; info.textContent = "Reading…";
+  try {
+    const evs = await fetch(`${S.server}/api/local/eventlist`).then(r => r.json()), got = {}, from = new Set();
+    for (const ev of evs) {
+      const sub = async n => { const r = await fetch(`${S.server}/_${ev.ID}/api/emailtemplates/get?` + new URLSearchParams({lang: "en", name: n})); if (!r.ok) return ""; try { return String(JSON.parse(await r.text()).Subject || "") } catch (e) { return "" } };
+      const wa = /finisher-communication\/[^/]+\/\w+\?key=([^&]+)/.exec(await sub(TPL_WA)), sms = /[?&]apikey=([^&]+)&senderid=([^&]+)/.exec(await sub(TPL_SMS));
+      if (wa && !got.waKey) { got.waKey = wa[1]; from.add(ev.EventName || ev.ID) }
+      if (sms && !got.smsKey) { got.smsKey = sms[1]; got.smsSender = sms[2]; from.add(ev.EventName || ev.ID) }
+    }
+    Object.assign(S.msg, got); if (from.size) saveMsg();
+    renderMessages();
+    info.textContent = from.size ? `✓ ${[got.smsKey && "mTalkz key and sender ID", got.waKey && "NovaRace key"].filter(Boolean).join(" and ")} copied from ${[...from].join(", ")}. Now enter this event's own NovaRace event ID.` : "No open event has the finisher templates. Open an earlier event in RaceResult and try again.";
+  } catch (e) { info.textContent = "✖ " + e.message }
+  b.disabled = false;
+};
+$("#msgReset").onclick = () => { MSG_KEEP.filter(k => k !== "smsKey" && k !== "waKey").forEach(k => S.msg[k] = MSG_DEFAULT[k]); saveMsg(); renderMessages() };
 
 /* ==================================================================
    LIST ENGINE — the StartList Builder, embedded and run in a hidden frame.
