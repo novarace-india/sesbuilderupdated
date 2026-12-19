@@ -27,6 +27,7 @@ Open `index.html` in Chrome or Edge. Nothing to install. It needs internet to lo
 ## Lists, rankings, presenters (the StartList Builder, embedded)
 The list code is the StartList Builder (`Old ListGeneratorProjects/SplitsGenerator/rr14_startlist_builder.html`), embedded whole in `index.html` and run unchanged in a hidden frame. This page gives it the event as RaceResult's API returns it and writes what it makes back through the API:
 - output lists (`lists/save`), missing rankings and the podium rule (`ranks/save`), age groups ranked by ID
+- names: First Name + Last Name columns when a row has both, otherwise `Name` is split at the last space; a single word goes into First Name. RaceResult's stock `DisplayName` formula is corrected so one-word names have no leading comma
 - one age-group ranking: a new RaceResult event already has `AgeGroupRank`; every list, formula, exporter and presenter that reads it is moved to `AgeGroupRank1`, then `AgeGroupRank` is deleted (`ranks/delete`). It is kept, with a warning, if it groups differently or if a certificate or message template still reads it
 - TM_ formula fields (`userdefinedfields/set`), fields such as ReturnedChip (`fields/save`)
 - LED presenters (`Presenter_NR_Live_<contest>` + `PresentersOrder`; a rebuild keeps the URL key)

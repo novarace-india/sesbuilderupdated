@@ -618,7 +618,7 @@ function autoMap() {
   });
   // "Last Name" only counts if filled; "first" never auto-picked unless there's a last-name column too
   if (S.map.last >= 0 && filled(S.map.last) === 0) S.map.last = -1;
-  if (S.map.first >= 0 && S.map.last < 0) S.map.first = -1;
+  if (S.map.first >= 0 && S.map.last < 0 && S.map.name >= 0) S.map.first = -1;
   if (S.map.mobile >= 0 && filled(S.map.mobile) === 0) S.map.mobile = -1;
   if (S.map.yob >= 0) { const v = S.rows.map(r => String(r[S.map.yob] ?? "").trim()).filter(Boolean); if (!v.length || v.filter(x => /^(19|20)\d\d$/.test(x)).length < v.length * 0.8) S.map.yob = -1 }
   buildExtras();
@@ -723,7 +723,7 @@ function properCase(s) {
     ? w.split(/([-'.])/).map(p => p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p).join("") : w).join(" ");
 }
 function splitName(full) {
-  const parts = full.split(" ").filter(Boolean);
+  const parts = full.split(/\s+/).filter(Boolean);
   if (parts.length <= 1) return [parts[0] || "", ""];
   return [parts.slice(0, -1).join(" "), parts[parts.length - 1]];
 }
@@ -769,21 +769,24 @@ function process() {
   const iss = [];
   const people = [];
   const bibSeen = new Map(), chipSeen = new Map();
-  let noBib = 0, noGender = 0, badDob = 0, noDob = 0, noCat = 0, badBib = 0;
+  let noBib = 0, noName = 0, noGender = 0, badDob = 0, noDob = 0, noCat = 0, badBib = 0;
   S.rows.forEach((r, i) => {
     const line = i + 2;
     const bibRaw = cell(r, "bib");
     if (!bibRaw) { noBib++; return }
     if (!/^\d+$/.test(bibRaw)) { badBib++; iss.push({block: true, t: `Row ${line}: bib “${bibRaw}” is not a number.`}); return }
     const bib = +bibRaw;
-    let first, last;
-    if (S.map.first >= 0 && S.map.last >= 0) { first = cell(r, "first"); last = cell(r, "last") }
-    else {
-      const full = cell(r, "name"); const ln = S.map.last >= 0 ? cell(r, "last") : "";
+    // decided row by row: Race Expo can have First / Last Name filled for some runners only, the rest have just "Name"
+    let first = S.map.first >= 0 ? cell(r, "first") : "", last = S.map.last >= 0 ? cell(r, "last") : "";
+    const full = S.map.name >= 0 ? cell(r, "name") : "";
+    if (full && !(first && last)) {
+      const ln = last;
       if (ln && full.toLowerCase().endsWith(ln.toLowerCase()) && full.length > ln.length) { first = full.slice(0, -ln.length).trim(); last = ln }
       else if (ln) { first = full; last = ln }
-      else [first, last] = splitName(full);
+      else [first, last] = splitName(full);   // last word = last name; a single word goes into First Name
     }
+    if (!first && last) { first = last; last = "" }
+    if (!first) noName++;
     const p = {line, bib, first: properCase(first), last: properCase(last), cat: cell(r, "category"),
       sex: normGender(cell(r, "gender")), dob: "", year: "",
       email: cell(r, "email").toLowerCase(), mobile: cleanPhone(cell(r, "mobile")),
@@ -807,6 +810,7 @@ function process() {
   });
   if (noBib) iss.push({warn: true, t: `${noBib} row(s) have no bib — they will be skipped.`});
   if (noCat) iss.push({block: true, t: `${noCat} runner(s) have no category.`});
+  if (noName) iss.push({warn: true, t: `${noName} runner(s) have no name in the Excel — start lists, results and messages will be blank for them.`});
   if (noGender) iss.push({warn: true, t: `${noGender} runner(s) have no recognisable gender — RaceResult will guess it from the first name — check them.`});
   if (badDob) iss.push({warn: true, t: `${badDob} birth date(s) couldn't be read — the Age column is used instead (RaceResult then stores 1 January of the birth year).`});
   if (noDob) iss.push({warn: true, t: `${noDob} runner(s) have no birth date or age — no age category.`});
@@ -1923,15 +1927,19 @@ async function applyPack(raw, pk, step) {
     R.fields = body.map(f => f.Name);
   }
   // 2 · user-defined fields (TM_… formulas the timer lists use; ours are always rewritten)
-  if ((m.udfsForZip || []).length) {
+  {
     const arr = (await api("userdefinedfields/get")) || [];
     const key = u => String(u.Name).replace(/\(.*$/, "").trim().toLowerCase();
-    m.udfsForZip.forEach(u => {
+    (m.udfsForZip || []).forEach(u => {
       const rec = {Name: u.Name, Expression: u.Expression, Note: u.Note || "", Group: u.Group || ""};
       const i = arr.findIndex(x => key(x) === u.Name.toLowerCase());
       if (i < 0) { arr.push(rec); R.udfs++ } else if (/^TM_/i.test(u.Name) && arr[i].Expression !== rec.Expression) { arr[i] = rec; R.udfs++ }
     });
-    if (R.udfs) await step(`${R.udfs} user-defined field(s)`, () => api("userdefinedfields/set", {}, arr).then(() => ""));
+    // RaceResult's own DisplayName is "Last, First": a runner with one name shows as ", Asha". Only that stock formula is changed, never your own.
+    const squash = x => String(x || "").replace(/\s+/g, "").toUpperCase();
+    const dn = arr.find(x => key(x) === "displayname" && squash(x.Expression) === squash('[LASTNAME] & ", " & trim([TITLE] & " " & [FIRSTNAME])'));
+    if (dn) { dn.Expression = 'if([LASTNAME]<>"";[LASTNAME] & ", ";"") & trim([TITLE] & " " & [FIRSTNAME])'; R.displayName = true }
+    if (R.udfs || R.displayName) await step([R.udfs ? `${R.udfs} user-defined field(s)` : "", R.displayName ? "DisplayName without a stray comma for one-word names" : ""].filter(Boolean).join(" + "), () => api("userdefinedfields/set", {}, arr).then(() => ""));
   }
   // 3 · rankings: missing ones, the podium rule, and age groups grouped by ID (never by name)
   {
