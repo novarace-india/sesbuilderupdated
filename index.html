@@ -1699,7 +1699,7 @@ $("#lrDepth").onchange = e => { S.lr.depth = Math.min(10, Math.max(1, Math.round
    Defaults = the templates and exporters of the Lions Club Vision Run 2026 event.
    ================================================================== */
 const MSG_DEFAULT = {
-  smsKey: "VKaBHi47iolj9DWY", smsSender: "NOVARM",
+  smsKey: ""   /* never put a real key here: this file is public */, smsSender: "NOVARM",
   smsText: "Congratulations, [FLNAME]! You've successfully completed the {EVENT}. BIB : [BIB] Distance: [CONTEST.NAME] Time: [Finish.CHIP.TEXT](PROVISIONAL) -Novarace",
   smsUrl: "https://msgn.mtalkz.com/api?apikey={APIKEY}&senderid={SENDER}&number=[CELLPHONE]&message={MESSAGE}&format=json",
   waUrl: "https://www.novarace.in/api/finisher-communication/{SLUG}/all?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
@@ -1761,7 +1761,7 @@ function renderMessages() {
   $("#" + id).addEventListener("input", e => { S.msg[k] = e.target.value; if (MSG_KEEP.includes(k)) saveMsg(); renderMessages() }));
 $("#smsOn").onchange = e => { S.msg.sms = e.target.checked; renderMessages() };
 $("#waOn").onchange = e => { S.msg.wa = e.target.checked; renderMessages() };
-$("#msgReset").onclick = () => { MSG_KEEP.forEach(k => S.msg[k] = MSG_DEFAULT[k]); saveMsg(); renderMessages() };
+$("#msgReset").onclick = () => { MSG_KEEP.filter(k => k !== "smsKey").forEach(k => S.msg[k] = MSG_DEFAULT[k]); saveMsg(); renderMessages() };
 
 /* ==================================================================
    LIST ENGINE — the StartList Builder, embedded and run in a hidden frame.
