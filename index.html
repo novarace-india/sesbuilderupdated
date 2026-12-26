@@ -144,7 +144,7 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
   <p class="lead">Create the contests of your race. Next step you upload the Race Expo startlist and say which category goes into which contest.</p>
   <div class="card">
     <div class="row">
-      <label class="f grow">Event name <input type="text" id="evName"></label>
+      <label class="f grow">Event name <span class="small">(from the event open in RaceResult)</span> <input type="text" id="evName"></label>
       <label class="f">Race date <input type="date" id="evDate"></label>
       <label class="f">Country <span class="small">(mobile numbers get this code)</span>
         <select id="evCountry"><option value="356">India (+91)</option><option value="144">Sri Lanka (+94)</option><option value="524">Nepal (+977)</option><option value="784">UAE (+971)</option><option value="702">Singapore (+65)</option><option value="826">UK (+44)</option><option value="840">USA (+1)</option></select>
@@ -161,6 +161,11 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
       <button class="btn" data-q="5K|5|1">5K</button><button class="btn" data-q="10K|10|1">10K</button>
       <button class="btn" data-q="Half Marathon|21.0975|1">Half marathon</button><button class="btn" data-q="Marathon|42.195|1">Marathon</button>
       <button class="btn" data-q="3K Fun Run|3|0">Fun run (not timed)</button></div>
+  </div>
+  <div class="card" id="podCard">
+    <h3>Who gets a podium?</h3>
+    <div class="toggle" id="evPodium"><button data-v="overall_only">Overall only</button><button data-v="overall_ag">Overall + age groups</button><button data-v="ag_only">Age groups only</button></div>
+    <p class="small" id="evPodiumHint" style="margin:8px 0 0"></p>
   </div>
   <div class="card" id="agCard">
     <h3>Age groups</h3>
@@ -277,6 +282,7 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
     <div class="card">
       <h3>Podiums</h3>
       <div class="toggle" id="lrPodium"><button data-v="overall_only">Overall only</button><button data-v="overall_ag">Overall + age groups</button><button data-v="ag_only">Age groups only</button></div>
+      <p class="small hidden" id="lrPodiumSet" style="margin:0"></p>
       <p class="small" id="lrPodiumHint" style="margin:8px 0 12px"></p>
       <label class="f" style="max-width:220px">Places on each podium <input type="number" id="lrDepth" value="3" min="1" max="10" step="1"></label>
     </div>
@@ -440,6 +446,7 @@ function canNext() {
       if (new Set(names).size !== names.length) return "Two contests have the same name.";
       if (S.mode === "update") return "";
       if (S.contests.some(c => c.timed && !(c.km > 0))) return "Every timed contest needs a distance.";
+      if (S.mode === "setup" && !S.podiumPicked) return "Choose who gets a podium.";
       const ae = agErrors(); return ae.length ? ae[0] : ""; }
     case 3: { if (!S.people.length) return "Drop the startlist first.";
       if (S.issues.some(i => i.block)) return "Fix the red problems in the Excel, then drop it again.";
@@ -492,6 +499,12 @@ async function findEvents() {
   });
   if (list.length === 1 || eventId) pickEvent(list.find(e => e.ID === eventId) || list[0], $("#events").firstChild);
 }
+// The event's name as saved in the .ses; if RaceResult still has its placeholder, the file name without .ses / backup stamp
+const NO_NAME = /^(|new event|event|unnamed.*|\(event .*\))$/i;
+function sesEventName(ev, settings) {
+  const file = String(ev?.FileName || "").split(/[\\/]/).pop().replace(/\.ses$/i, "").replace(/\s*\(\d+\)$/, "").replace(/^backup_/i, "").replace(/_\d{8}-\d{6}$/, "");
+  return [settings?.EventName, ev?.EventName, file].map(x => String(x || "").replace(/\s+/g, " ").trim()).find(x => !NO_NAME.test(x)) || "";
+}
 async function pickEvent(ev, card) {
   $$(".ev").forEach(x => x.classList.remove("sel")); card && card.classList.add("sel");
   S.eventId = ev.ID; S.event = null; S.known = {}; S.msg.waSlug = "";
@@ -508,6 +521,8 @@ async function pickEvent(ev, card) {
     agegroups = [...agMap.values()];
     S.rr = {contests: contests || [], timingpoints: timingpoints || [], splits: splits || [], fields: fields || [], agegroups: agegroups || [], settings: settings || {}, partCount: +(count ?? ev.Participants) || 0};
     S.event = Object.assign({}, ev, {EventName: settings.EventName || ev.EventName, EventDate: (settings.EventDate || ev.EventDate || "").slice(0, 10)});
+    // another event → its own name and date, and the podium question is asked again; re-reading the same event keeps what you typed
+    if (S.filledFor !== ev.ID) { S.filledFor = ev.ID; $("#evName").value = sesEventName(ev, settings); $("#evDate").value = S.event.EventDate; S.podiumPicked = false }
   } catch (e) {
     $("#evMsg").innerHTML = `<div class="notice bad">Couldn't read the event: ${esc(e.message)}</div>`; updateFoot(); return;
   }
@@ -874,7 +889,7 @@ function addContest(name, km, timed) {
 }
 function guessEventName() {
   const cur = $("#evName").value.trim();
-  if (cur && !/^(new event|event|unnamed.*|\(event .*\))$/i.test(cur)) return;
+  if (!NO_NAME.test(cur)) return;
   const g = nameFromFile(S.file?.name || "");
   if (g) $("#evName").value = g;
 }
@@ -886,11 +901,29 @@ function nameFromFile(f) {
 function secToHM(s) { s = Math.round(+s || 0); return `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s / 60) % 60)}` }
 function hmToSec(t) { const m = String(t).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/); return m ? +m[1] * 3600 + +m[2] * 60 + +(m[3] || 0) : 0 }
 
+// Podium choice comes before the age groups: "Overall only" needs none, so none are asked for or created
+const PODIUM_NAME = {overall_only: "Overall only", overall_ag: "Overall + age groups", ag_only: "Age groups only"};
+const PODIUM_HINT = {
+  overall_only: "Overall top places per gender in each contest. No age-group podium.",
+  overall_ag: "Overall top places per gender in each contest, plus the top places per gender in every age group. Overall winners are not repeated in the age groups.",
+  ag_only: "Top places per gender in every age group of each contest. No separate overall podium."};
+const agOff = () => S.mode === "setup" && !!S.podiumPicked && S.lr.podium === "overall_only";
+function renderEvPodium() {
+  const upd = S.mode === "update", picked = S.podiumPicked;
+  $("#podCard").classList.toggle("hidden", upd);
+  $("#agCard").classList.toggle("hidden", upd || !picked || agOff());
+  $$("#evPodium button").forEach(b => b.classList.toggle("on", !!picked && b.dataset.v === S.lr.podium));
+  const kept = agOff() && V().agegroups.length;
+  $("#evPodiumHint").textContent = !picked ? "Choose this first. Age groups are only asked for if they get a podium."
+    : PODIUM_HINT[S.lr.podium] + (agOff() ? kept ? ` No age groups are added; the ${kept} already in RaceResult stay.` : " No age groups are created." : " Set up the age groups below.");
+}
+$$("#evPodium button").forEach(b => b.onclick = () => { S.lr.podium = b.dataset.v; S.podiumPicked = true; renderEvPodium(); renderAges(); updateFoot() });
+
 function renderContests() {
   const box = $("#contests"); box.innerHTML = "";
   const upd = S.mode === "update";
-  $("#agCard").classList.toggle("hidden", upd);
-  if (!$("#evName").value) $("#evName").value = /^(new event|event)$/i.test(S.event?.EventName || "") ? "" : (S.event?.EventName || "");
+  renderEvPodium();
+  if (!$("#evName").value) $("#evName").value = sesEventName(S.event, S.rr?.settings);
   if (!$("#evDate").value) $("#evDate").value = S.event?.EventDate || "";
   if (!S.contests.length) box.appendChild(el(`<div class="card muted">No contests yet — add them below (e.g. 10K timed, 5K timed, 3K fun run).</div>`));
   S.contests.forEach((c, k) => {
@@ -995,7 +1028,7 @@ function renderCatMap() {
 }
 // the age group a runner will get from the groups set up on the Contests step ("" = none fits)
 function agExpected(p, c) {
-  const date = $("#evDate").value; if (!date) return null;
+  const date = $("#evDate").value; if (!date || agOff()) return null;
   const a = p.dob ? ageOn(p.dob, date) : p.age; if (a == null) return null;
   const rows = agRowsOf(S.ag.mode === "all" ? "0" : String(c.id));
   const g = rows.find(g => String(g.from) !== "" && a >= +g.from && a <= agTo(g) && (!g.sex || g.sex === p.sex));
@@ -1010,7 +1043,7 @@ function agUncovered() {
   }).filter(x => x.n);
 }
 function agCoverageHtml() {
-  if (S.mode === "lists" || !S.people.length) return "";
+  if (S.mode === "lists" || !S.people.length || agOff()) return "";
   if (!agScopes().some(sc => agRowsOf(sc.key).length)) return `<span style="color:var(--warn)">⚠ No age groups are set up, so no runner gets an age category. Add them on the Contests step.</span>`;
   const u = agUncovered(); if (!u.length) return `<span style="color:var(--ok)">✓ Every runner with a birth date or age fits an age group.</span>`;
   return `<span style="color:var(--bad)">✖ ${u.reduce((n, x) => n + x.n, 0)} runner(s) fit no age group and would get no age category: ` +
@@ -1029,7 +1062,7 @@ function initAges() {
   });
 }
 const agKey = () => S.ag.mode === "all" ? "0" : String(S.ag.cur);
-const agScopes = () => S.ag.mode === "all" ? [{key: "0", id: 0, name: "all contests"}] : S.contests.map(c => ({key: String(c.id), id: c.id, name: c.name.trim() || "contest " + c.id}));
+const agScopes = () => agOff() ? [] : S.ag.mode === "all" ? [{key: "0", id: 0, name: "all contests"}] : S.contests.map(c => ({key: String(c.id), id: c.id, name: c.name.trim() || "contest " + c.id}));
 function agRowsOf(key) { return S.ag.sets[key] ||= [] }
 function agTo(g) { return g.to === "" || g.to == null ? 99 : +g.to }
 function parseRanges(txt) {
@@ -1311,7 +1344,7 @@ function buildPlan() {
   if (ZONE[cty] && tz0 !== ZONE[cty] && (ctyChanged || !tz0 || tz0 === "Europe/Amsterdam")) plan.settings.EventTimeZone = ZONE[cty];
   if (CURRENCY[cty] && cur0 !== CURRENCY[cty] && (ctyChanged || !cur0 || cur0 === "EUR")) plan.settings.EventCurrency = CURRENCY[cty];
   if (!upd) {
-    if ($("#evName").value.trim() && $("#evName").value.trim() !== S.rr.settings.EventName) plan.settings.EventName = $("#evName").value.trim();
+    if ($("#evName").value.trim() && $("#evName").value.trim() !== String(S.rr.settings.EventName || "").replace(/\s+/g, " ").trim()) plan.settings.EventName = $("#evName").value.trim();
     if (date && date !== String(S.rr.settings.EventDate || "").slice(0, 10)) plan.settings.EventDate = date;
   }
   // additional fields not already in the event
@@ -1434,6 +1467,7 @@ function setupPlanLines() {
   if (updC.length) li.push(`${updC.length} existing contest(s) updated: ${updC.map(c => esc(c.body.Name)).join(", ")}`);
   if (p.agegroups.length) li.push(p.agMode === "all" ? `${p.agegroups.length} age groups for all contests: ${esc(p.agegroups.map(a => a.Name).join(", "))}`
     : `${p.agegroups.length} age groups, separate per contest: ${[...new Set(p.agegroups.map(a => a.Contest))].map(id => `${esc((S.contests.find(c => c.id === id) || {}).name || id)} (${p.agegroups.filter(a => a.Contest === id).length})`).join(", ")}`);
+  else if (agOff()) li.push(`No age groups (podium: overall only)`);
   else if (!upd && !p.agAny) li.push(`<span style="color:var(--warn)">No age groups: the age-group podium lists will be empty</span>`);
   if (p.timingpoints.length) li.push(`${p.timingpoints.length} timing point(s): ${p.timingpoints.map(t => `<code>${esc(t.Name)}</code>`).join(" ")}`);
   if (p.newSplitCount) li.push(`${p.newSplitCount} splits${$("#mkLegs").checked ? " + section legs" : ""} on ${S.contests.filter(c => c.timed && !courseFor(c).existing).length} timed contest(s)`);
@@ -1632,7 +1666,7 @@ function courseCheck(ags) {   // ags: the complete age-group list (readEventRaw)
       if (!String(r.s.TimingPoint || "").trim()) issues.push(`${nm}: no timing point, so it never gets a time`);
     });
     if (!(len > 0)) issues.push(`contest length is not set (Contests → Length), so the finish distance can't be checked`);
-    if (ags && !ags.some(a => (+a.AGSet || 1) === 1 && (a.Contest === lc.id || a.Contest === 0))) issues.push(`no age groups, so there is no age-group podium or age-group filter`);
+    if (ags && S.lr.podium !== "overall_only" && !ags.some(a => (+a.AGSet || 1) === 1 && (a.Contest === lc.id || a.Contest === 0))) issues.push(`no age groups, so there is no age-group podium or age-group filter`);
     // fixable when every distance problem has a certain value and the result runs upward
     const fixed = rows.map(r => r.want != null && (r.first || Math.abs(r.d - r.want) > Math.max(50, r.want * 0.01) || r.last) ? r.want : r.d);
     const fixable = bad && fixed.every((d, i) => i === 0 || d > fixed[i - 1]);
@@ -1699,10 +1733,12 @@ function renderLists() {
   $$("#lrSport button").forEach(b => b.classList.toggle("on", b.dataset.v === L.sport));
   $("#lrSportHint").textContent = ({running: "Pace per km in the results.", cycling: "Speed in km/h instead of pace.", fitness: "Stations: no pace or distance columns, no pacing list.", relay: "Runners share legs; team results are usually wanted."})[L.sport];
   $$("#lrPodium button").forEach(b => b.classList.toggle("on", b.dataset.v === L.podium));
-  $("#lrPodiumHint").textContent = {
-    overall_only: "Overall top places per gender in each contest. No age-group podium.",
-    overall_ag: "Overall top places per gender in each contest, plus the top places per gender in every age group. Overall winners are not repeated in the age groups.",
-    ag_only: "Top places per gender in every age group of each contest. No separate overall podium."}[L.podium] || "";
+  // in a new setup the podium was chosen on the Contests step, because the age groups depend on it
+  const setup = S.mode === "setup";
+  $("#lrPodium").classList.toggle("hidden", setup); $("#lrPodiumSet").classList.toggle("hidden", !setup);
+  $("#lrPodiumSet").innerHTML = `<b>${PODIUM_NAME[L.podium]}</b>, chosen on the Contests step. <button class="link" type="button">Change</button>`;
+  $("#lrPodiumSet button").onclick = () => go(2);
+  $("#lrPodiumHint").textContent = PODIUM_HINT[L.podium] || "";
   $$("#lrTeam button").forEach(b => b.classList.toggle("on", b.dataset.v === L.team));
   $("#lrTeamHint").textContent = L.team === "yes" ? "Club or corporate teams ranked on their members' times (field Club)." : "RaceResult's sample team lists, team score and team certificate are removed, unless something else uses them.";
   $$("#lrChip button").forEach(b => b.classList.toggle("on", b.dataset.v === L.chip));
