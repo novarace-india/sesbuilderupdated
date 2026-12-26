@@ -4,12 +4,13 @@ Race Expo startlist (.xlsx) → a race-ready RACE RESULT 14 event in one file: c
 
 Open `index.html` in Chrome or Edge. Nothing to install. It needs internet to load its Excel and list libraries.
 
-## The three modes (step 1)
+## The four modes (step 1)
 | Mode | Steps | Use it for |
 |---|---|---|
-| **Set up this event from scratch** | Event → Contests → Startlist → Timing → Lists → Messages → Build | A blank event (File → New) |
+| **Set up this event from scratch** | Event → Contests → Startlist → Timing → Lists → Messages → Build → Test | A blank event (File → New) |
 | **Only update participants** | Event → Contests → Startlist → Build | Late entries. Matched by bib, nothing deleted |
-| **Only add lists, results & SMS** | Event → Lists → Messages → Build | An event already set up in RaceResult |
+| **Only add lists, results & SMS** | Event → Lists → Messages → Build → Test | An event already set up in RaceResult |
+| **Only run the test race** | Event → Test | An event that is already built |
 
 ## How to use
 1. In RACE RESULT 14: **File → New** (a blank event) and open it.
@@ -25,6 +26,19 @@ Open `index.html` in Chrome or Edge. Nothing to install. It needs internet to lo
 6. **Lists:** sport, podium rule (in a new setup already chosen on the Contests step) — *Overall only* (top 3 men/women per contest), *Overall + age groups* (overall top 3 men/women, then top 3 men/women per age group; overall winners not repeated) or *Age groups only* — places per podium (a builder-made podium list of the other type is removed on a rebuild), team results yes/no, chips collected yes/no, and whether to add the 00-Timer lists, an LED presenter per contest and backup special results.
 7. **Messages:** finisher SMS (mTalkz) and WhatsApp badge (NovaRace). The SMS default is the Sarjapura Run 2026 production template. The mTalkz key and the event key are not in this (public) file: type them once per browser, or use “Copy keys from an open event”. The event slug is asked for every event.
 8. **Build:** creates everything in order, imports the runners, then reads it all back and shows a check.
+
+9. **Test:** see below.
+
+## Test race (step 8)
+Choose `NovaRaceParticipantList.xlsx` once (Bib, FirstName, LastName, Year, Sex, Contest, EMail, CellPhone); the browser remembers the runners. The file and the phone numbers are never part of this repository.
+- Every contest gets at least one NovaRace runner: the contest in the Excel first, then the runners take turns with free bibs counting down from the lowest bib in the file.
+- **Run the test race** imports them, assigns age categories, starts the finisher exporters, and adds reads for every split, as RaceResult's own Race simulation does (`times/add`, DeviceID `RaceSim`, times from the contest's real gun `TimeDifference`). The exporters then send the **real** SMS and WhatsApp. They are stopped again afterwards.
+- It checks, per contest: age category against RaceResult's age groups, splits counted, finish time, exporter (contest, last split, split count, "sent" flag) and the message text (runner's name, event name, bib, time, mobile with country code, Distance, slug, key).
+- "Handed over" means the gateway accepted the request; delivery shows only on the phones.
+- Untick "Send the real SMS and WhatsApp" to check everything without sending.
+- It refuses to run if the event has any read that isn't simulated.
+- **Before race day press "Remove the test race and its runners".** Until then step 1 shows a red warning. What was added is kept in the event setting `NR_TestRace`; only simulated reads and runners the test added are removed.
+- Exporters are started through RaceResult's timing service on port 35401.
 
 ## Lists, rankings, presenters (the StartList Builder, embedded)
 The list code is the StartList Builder (`Old ListGeneratorProjects/SplitsGenerator/rr14_startlist_builder.html`), embedded whole in `index.html` and run unchanged in a hidden frame. This page gives it the event as RaceResult's API returns it and writes what it makes back through the API:
