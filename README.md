@@ -47,6 +47,7 @@ python3 ses-builder/tools/embed_engine.py
 
 ## Finisher SMS / WhatsApp
 - Templates `FinisherSMSThroughMtalkzAPI` and `FinisherBadge_Whatsapp` (HTTP, type 3), which tick `FINISHER_SMS_SENT` / `FINISHER_BADGE_SENT` after sending.
+- The SMS takes the event name from the event file: `{{eventname}}` in the message is written as RaceResult's `[EVENT.NAME]`. A name typed into the standard sentence is turned back into `{{eventname}}` when the page loads.
 - One exporter per timed contest and channel (`10K_SMS`, `10K_WHATSAPP`…): `Contest = <id> AND <last split>.Splitcount > <splits − 1> AND <flag> = FALSE`, triggered by the last split. An existing finisher exporter for the same contest and channel is corrected in place.
 - Nothing is sent until the exporters are started in RaceResult.
 - The keys, sender ID and message are remembered in this browser; the event slug is entered per event. WhatsApp address: `…/finisher-communication/<event slug>/all?key=<event key>`, with `[Contest.Name]` and `[Contest.Distance]` (from the contest's User Defined Attributes).

@@ -319,7 +319,7 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
         <label class="f">Sender ID <input type="text" id="smsSender" style="width:120px"></label>
       </div>
       <label class="f" style="margin-top:10px">Message <textarea id="smsText" rows="3" style="font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px"></textarea></label>
-      <p class="small" style="margin:6px 0 0">Fields in square brackets are filled in by RaceResult: <code>[FLNAME]</code> name, <code>[BIB]</code>, <code>[CONTEST.NAME]</code>, <code>[Finish.CHIP.TEXT]</code> chip time. <code>{EVENT}</code> = the event name. <span id="smsLen"></span></p>
+      <p class="small" style="margin:6px 0 0">Fields in square brackets are filled in by RaceResult: <code>[FLNAME]</code> name, <code>[BIB]</code>, <code>[CONTEST.NAME]</code>, <code>[Finish.CHIP.TEXT]</code> chip time. <code>{{eventname}}</code> the event name, read by RaceResult from the event file itself, so don't type it here. <span id="smsLen"></span></p>
     </div>
   </div>
   <div class="card">
@@ -333,7 +333,7 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
   <details class="card"><summary>Exact web addresses RaceResult calls (advanced)</summary>
     <label class="f" style="margin-top:12px">SMS <textarea id="smsUrl" rows="3" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
     <label class="f" style="margin-top:10px">WhatsApp <textarea id="waUrl" rows="5" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
-    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{{eventslug}}</code> <code>{{eventkey}}</code> <code>{EVENT}</code> are filled from the fields above. <button class="link" id="msgReset">Back to the standard templates</button></p>
+    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{{eventslug}}</code> <code>{{eventkey}}</code> are filled from the fields above, <code>{{eventname}}</code> from the event file. <button class="link" id="msgReset">Back to the standard templates</button></p>
   </details>
   <div class="card">
     <h3>Exporters, one per contest and channel</h3>
@@ -1757,7 +1757,7 @@ $("#lrDepth").onchange = e => { S.lr.depth = Math.min(10, Math.max(1, Math.round
    ================================================================== */
 const MSG_DEFAULT = {
   smsKey: ""   /* never put a real key here: this file is public */, smsSender: "NOVARM",
-  smsText: "Congratulations, [FLNAME]! You've successfully completed the {EVENT}. BIB : [BIB] Distance: [CONTEST.NAME] Time: [Finish.CHIP.TEXT](PROVISIONAL) -Novarace",
+  smsText: "Congratulations, [FLNAME]! You've successfully completed the {{eventname}}. BIB : [BIB] Distance: [CONTEST.NAME] Time: [Finish.CHIP.TEXT](PROVISIONAL) -Novarace",
   smsUrl: "https://msgn.mtalkz.com/api?apikey={APIKEY}&senderid={SENDER}&number=[CELLPHONE]&message={MESSAGE}&format=json",
   waUrl: "https://www.novarace.in/api/finisher-communication/{{eventslug}}/all?key={{eventkey}}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.NAME]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.CHIP.SPEED] km/h&overallPace=[Finish.PACE] min/km&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
 };
@@ -1769,6 +1769,9 @@ S.msg = Object.assign({sms: true, wa: true, waSlug: "", waKey: ""}, MSG_DEFAULT,
 // a browser may remember one of the two earlier standard addresses: move it to the current one (an address edited by hand is kept)
 const WA_URL_OLD = "https://www.novarace.in/api/finisher-communication/{SLUG}/whatsapp?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]";
 if ([WA_URL_OLD, WA_URL_OLD.replace("/whatsapp?", "/all?")].includes(S.msg.waUrl)) S.msg.waUrl = MSG_DEFAULT.waUrl;
+// the message must never carry one event's name into the next: a name typed into the standard sentence becomes {{eventname}} again
+const freeEventName = t => String(t || "").replace(/(successfully completed the )(?!\{|\[)([^\[\]{}]+?)(\.?\s*BIB\s*:)/i, "$1{{eventname}}$3").replace(/\{EVENT\}/g, "{{eventname}}");
+S.msg.smsText = freeEventName(S.msg.smsText);
 function saveMsg() { localStorage.setItem("nr_msg", JSON.stringify(Object.fromEntries(MSG_KEEP.map(k => [k, S.msg[k]])))) }
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function eventNameNow() { return (S.mode === "setup" ? $("#evName").value.trim() : "") || S.event?.EventName || "" }
@@ -1777,16 +1780,17 @@ function msgErrors() {
   if (m.sms && !m.smsKey.trim()) e.push("Enter the mTalkz API key, or switch SMS off.");
   if (m.sms && !m.smsSender.trim()) e.push("Enter the SMS sender ID.");
   if (m.sms && /[&#]/.test(m.smsText)) e.push("The SMS message can't contain & or # (they break the web address). Write “and” instead.");
+  if (m.sms && /\[EVENT\.NAME\]/.test(fillTpl(m.smsText)) && /[&#]/.test(eventNameNow())) e.push("The event name contains & or #, which breaks the SMS web address. Change it in the event name, or switch SMS off.");
   if (m.wa && !m.waSlug.trim()) e.push("Enter the event slug, or switch WhatsApp off.");
   if (m.wa && !m.waKey.trim()) e.push("Enter the event key for WhatsApp, or switch WhatsApp off.");
   return e;
 }
 function msgSummary() { const m = S.msg; return [m.sms && "SMS", m.wa && "WhatsApp"].filter(Boolean).join(" + ") || "No finisher messages" }
 function fillTpl(t) {
-  const m = S.msg, ev = eventNameNow();
+  const m = S.msg;
   // RaceResult's editor shows [FLNAME] as [FirstLastname]; through the API only [FLNAME] works (the other gives 0)
   return t.replace(/\[FirstLastname\]/gi, "[FLNAME]").replace(/\{APIKEY\}/g, m.smsKey.trim()).replace(/\{SENDER\}/g, m.smsSender.trim()).replace(/\{MESSAGE\}/g, m.smsText.trim().replace(/\s*\n\s*/g, " "))
-    .replace(/\{\{eventslug\}\}|\{SLUG\}/gi, () => m.waSlug.trim()).replace(/\{\{eventkey\}\}|\{KEY\}/gi, () => m.waKey.trim()).replace(/\{EVENT\}/g, ev);
+    .replace(/\{\{eventslug\}\}|\{SLUG\}/gi, () => m.waSlug.trim()).replace(/\{\{eventkey\}\}|\{KEY\}/gi, () => m.waKey.trim()).replace(/\{\{eventname\}\}|\{EVENT\}/gi, "[EVENT.NAME]");   // a RaceResult field: always this event's own name
 }
 // one exporter per timed contest (≥2 splits) and channel; same names as the Lions event (10KM_SMS, 10KM_WHATSAPP)
 function exporterPlan(contests) {
@@ -1805,7 +1809,7 @@ function renderMessages() {
   $("#smsOn").checked = m.sms; $("#waOn").checked = m.wa;
   $("#smsBody").classList.toggle("hidden", !m.sms); $("#waBody").classList.toggle("hidden", !m.wa);
   [["smsKey", "smsKey"], ["smsSender", "smsSender"], ["smsText", "smsText"], ["waSlug", "waSlug"], ["waKey", "waKey"], ["smsUrl", "smsUrl"], ["waUrl", "waUrl"]].forEach(([id, k]) => { if (document.activeElement !== $("#" + id)) $("#" + id).value = m[k] });
-  const txt = fillTpl(m.smsText);
+  const txt = fillTpl(m.smsText).replace(/\[EVENT\.NAME\]/g, () => eventNameNow());
   $("#smsLen").textContent = `About ${txt.length + 25} characters with a name and time filled in${txt.length + 25 > 160 ? " (more than one SMS)" : ""}.`;
   const cs = listContests().filter(c => c.timed);
   const ex = exporterPlan(cs);
