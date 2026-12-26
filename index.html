@@ -303,8 +303,8 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
 <!-- STEP 6 — MESSAGES -->
 <section class="step" id="s6">
   <h2>Finisher SMS &amp; WhatsApp</h2>
-  <p class="lead">When a runner finishes with every split read, RaceResult sends them an SMS and a WhatsApp finisher badge, once each. The web addresses are the ones from your Sarjapura Run 2026 event.</p>
-  <div class="card"><button class="btn" id="msgCopy">Copy keys from an open event</button> <span class="small" id="msgCopyInfo">Reads the mTalkz key, sender ID and NovaRace key from another event open in RaceResult. The event ID is never copied.</span></div>
+  <p class="lead">When a runner finishes with every split read, RaceResult sends them an SMS and a WhatsApp finisher badge, once each. The WhatsApp badge needs the event slug and event key from NovaRace.</p>
+  <div class="card"><button class="btn" id="msgCopy">Copy keys from an open event</button> <span class="small" id="msgCopyInfo">Reads the mTalkz key, sender ID and event key from another event open in RaceResult. The event slug is never copied.</span></div>
   <div class="card">
     <label class="row" style="gap:10px;margin-bottom:12px"><input type="checkbox" id="smsOn" checked> <b>SMS</b> <span class="small">through mTalkz · template “FinisherSMSThroughMtalkzAPI”</span></label>
     <div id="smsBody">
@@ -319,15 +319,15 @@ code{background:#eef1ee;padding:1px 5px;border-radius:5px;font-size:13px}
   <div class="card">
     <label class="row" style="gap:10px;margin-bottom:12px"><input type="checkbox" id="waOn" checked> <b>WhatsApp finisher badge</b> <span class="small">through NovaRace · template “FinisherBadge_Whatsapp”</span></label>
     <div id="waBody" class="row">
-      <label class="f">NovaRace event ID <input type="text" id="waSlug" style="width:300px" placeholder="the-sarjapura-run-2026-1"></label>
-      <label class="f grow">NovaRace key <input type="text" id="waKey" placeholder="from the NovaRace finisher-communication link"></label>
+      <label class="f">Event slug <input type="text" id="waSlug" style="width:300px" placeholder="the-sarjapura-run-2026-1"></label>
+      <label class="f grow">Event key <input type="text" id="waKey" placeholder="from the NovaRace finisher-communication link"></label>
     </div>
-    <p class="small" style="margin:8px 0 0">Both come from the event's NovaRace link: <code>novarace.in/api/finisher-communication/<b>event-id</b>/whatsapp?key=<b>key</b></code>. The event ID is different for every event, so check it each time. The key is remembered in this browser; correct it here if NovaRace gave this event its own key.</p>
+    <p class="small" style="margin:8px 0 0">Both come from the event's NovaRace link: <code>novarace.in/api/finisher-communication/<b>eventslug</b>/all?key=<b>eventkey</b></code>. The slug is asked for every event. The key is remembered in this browser, so check that it belongs to this event.</p>
   </div>
   <details class="card"><summary>Exact web addresses RaceResult calls (advanced)</summary>
     <label class="f" style="margin-top:12px">SMS <textarea id="smsUrl" rows="3" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
     <label class="f" style="margin-top:10px">WhatsApp <textarea id="waUrl" rows="5" style="font:13px ui-monospace,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>
-    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{SLUG}</code> <code>{KEY}</code> <code>{EVENT}</code> are filled from the fields above. <button class="link" id="msgReset">Back to the standard templates</button></p>
+    <p class="small"><code>{APIKEY}</code> <code>{SENDER}</code> <code>{MESSAGE}</code> <code>{{eventslug}}</code> <code>{{eventkey}}</code> <code>{EVENT}</code> are filled from the fields above. <button class="link" id="msgReset">Back to the standard templates</button></p>
   </details>
   <div class="card">
     <h3>Exporters, one per contest and channel</h3>
@@ -435,7 +435,7 @@ function canNext() {
     case 1: return S.event ? "" : "Pick an event first.";
     case 2: { if (!S.contests.length) return "Add at least one contest.";
       if (S.contests.some(c => !c.name.trim())) return "Every contest needs a name.";
-      { const c = S.mode === "setup" && S.contests.find(c => c.timed && !(dispName(c).trim() && dispDist(c).trim())); if (c) return `${c.name.trim()}: fill in DisplayName and Distance (the WhatsApp badge shows them).`; }
+      { const c = S.mode === "setup" && S.contests.find(c => c.timed && !dispDist(c).trim()); if (c) return `${c.name.trim()}: fill in Distance (the WhatsApp badge shows it).`; }
       const names = S.contests.map(c => c.name.trim().toLowerCase());
       if (new Set(names).size !== names.length) return "Two contests have the same name.";
       if (S.mode === "update") return "";
@@ -855,7 +855,7 @@ function niceName(s) {
 }
 function shortName(n, km) { return km ? (Number.isInteger(km) ? km + "K" : (+km).toFixed(1) + "K") : n.split(" ")[0] }
 // ---- contests are defined by the user (or come from RaceResult) ----
-// RaceResult → Contest → User Defined Attributes. The WhatsApp exporter reads them as [CONTEST.DisplayName] and [CONTEST.DISTANCE].
+// RaceResult → Contest → User Defined Attributes. The WhatsApp badge reads [Contest.Distance] (and the contest name).
 // Until you type your own (c.dn / c.dt undefined) they follow the contest name and the distance.
 function attrsOf(raw) { try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {} } catch (e) { return {} } }
 const distText = km => km ? +(+km).toFixed(1) + "KM" : "";
@@ -908,7 +908,7 @@ function renderContests() {
       ${c.timed ? `<div class="top" style="margin-top:8px">
         <label class="f grow">DisplayName <input type="text" data-f="dn" value="${esc(dispName(c))}" placeholder="e.g. 10K Timed" ${dis}></label>
         <label class="f">Distance <input type="text" data-f="dt" value="${esc(dispDist(c))}" placeholder="e.g. 10KM" style="width:110px" ${dis}></label>
-        <span class="small" style="align-self:end;padding-bottom:9px">shown on the WhatsApp finisher badge</span>
+        <span class="small" style="align-self:end;padding-bottom:9px">Distance is shown on the WhatsApp finisher badge</span>
       </div>` : ""}
       <div class="small" style="margin-top:6px">ID <b>${c.id}</b>${c.existingId ? " · already in RaceResult" + (locked ? " (kept as it is)" : " (will be updated)") : ""}${n !== null ? ` · ${n} runners mapped` : ""}</div></div>`);
     d.querySelectorAll("[data-f]").forEach(inp => {
@@ -1723,15 +1723,16 @@ const MSG_DEFAULT = {
   smsKey: ""   /* never put a real key here: this file is public */, smsSender: "NOVARM",
   smsText: "Congratulations, [FLNAME]! You've successfully completed the {EVENT}. BIB : [BIB] Distance: [CONTEST.NAME] Time: [Finish.CHIP.TEXT](PROVISIONAL) -Novarace",
   smsUrl: "https://msgn.mtalkz.com/api?apikey={APIKEY}&senderid={SENDER}&number=[CELLPHONE]&message={MESSAGE}&format=json",
-  waUrl: "https://www.novarace.in/api/finisher-communication/{SLUG}/whatsapp?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
+  waUrl: "https://www.novarace.in/api/finisher-communication/{{eventslug}}/all?key={{eventkey}}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.NAME]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.CHIP.SPEED] km/h&overallPace=[Finish.PACE] min/km&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]",
 };
 const TPL_SMS = "FinisherSMSThroughMtalkzAPI", TPL_WA = "FinisherBadge_Whatsapp";
 const FLAG_SMS = "FINISHER_SMS_SENT", FLAG_WA = "FINISHER_BADGE_SENT";
-// keys and gateway settings are remembered in this browser; the NovaRace event ID is per event → asked every time
+// keys and gateway settings are remembered in this browser; the event slug is per event → asked every time
 const MSG_KEEP = ["smsKey", "smsSender", "smsText", "smsUrl", "waKey", "waUrl"];
 S.msg = Object.assign({sms: true, wa: true, waSlug: "", waKey: ""}, MSG_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem("nr_msg") || "{}") } catch (e) { return {} } })());
-// addresses remembered by an older version end in /all
-S.msg.waUrl = S.msg.waUrl.replace("/{SLUG}/all?", "/{SLUG}/whatsapp?");
+// a browser may remember one of the two earlier standard addresses: move it to the current one (an address edited by hand is kept)
+const WA_URL_OLD = "https://www.novarace.in/api/finisher-communication/{SLUG}/whatsapp?key={KEY}&bib=[BIB]&phone=[right([CELLPHONE];12)]&name=[FLNAME]&category=[CONTEST.DisplayName]&distance=[CONTEST.DISTANCE]&chipTime=[Finish.CHIP.TEXT]&overallSpeed=[Finish.SPEED] KM/H&overallPace=[Finish.PACE] MIN/KM&email=[EMAIL]&registration.name=[FLNAME]&registration.distance=[CONTEST.DISTANCE]";
+if ([WA_URL_OLD, WA_URL_OLD.replace("/whatsapp?", "/all?")].includes(S.msg.waUrl)) S.msg.waUrl = MSG_DEFAULT.waUrl;
 function saveMsg() { localStorage.setItem("nr_msg", JSON.stringify(Object.fromEntries(MSG_KEEP.map(k => [k, S.msg[k]])))) }
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function eventNameNow() { return (S.mode === "setup" ? $("#evName").value.trim() : "") || S.event?.EventName || "" }
@@ -1740,15 +1741,16 @@ function msgErrors() {
   if (m.sms && !m.smsKey.trim()) e.push("Enter the mTalkz API key, or switch SMS off.");
   if (m.sms && !m.smsSender.trim()) e.push("Enter the SMS sender ID.");
   if (m.sms && /[&#]/.test(m.smsText)) e.push("The SMS message can't contain & or # (they break the web address). Write “and” instead.");
-  if (m.wa && !m.waSlug.trim()) e.push("Enter the NovaRace event ID, or switch WhatsApp off.");
-  if (m.wa && !m.waKey.trim()) e.push("Enter the NovaRace key for WhatsApp, or switch WhatsApp off.");
+  if (m.wa && !m.waSlug.trim()) e.push("Enter the event slug, or switch WhatsApp off.");
+  if (m.wa && !m.waKey.trim()) e.push("Enter the event key for WhatsApp, or switch WhatsApp off.");
   return e;
 }
 function msgSummary() { const m = S.msg; return [m.sms && "SMS", m.wa && "WhatsApp"].filter(Boolean).join(" + ") || "No finisher messages" }
 function fillTpl(t) {
   const m = S.msg, ev = eventNameNow();
-  return t.replace(/\{APIKEY\}/g, m.smsKey.trim()).replace(/\{SENDER\}/g, m.smsSender.trim()).replace(/\{MESSAGE\}/g, m.smsText.trim().replace(/\s*\n\s*/g, " "))
-    .replace(/\{SLUG\}/g, m.waSlug.trim()).replace(/\{KEY\}/g, m.waKey.trim()).replace(/\{EVENT\}/g, ev);
+  // RaceResult's editor shows [FLNAME] as [FirstLastname]; through the API only [FLNAME] works (the other gives 0)
+  return t.replace(/\[FirstLastname\]/gi, "[FLNAME]").replace(/\{APIKEY\}/g, m.smsKey.trim()).replace(/\{SENDER\}/g, m.smsSender.trim()).replace(/\{MESSAGE\}/g, m.smsText.trim().replace(/\s*\n\s*/g, " "))
+    .replace(/\{\{eventslug\}\}|\{SLUG\}/gi, () => m.waSlug.trim()).replace(/\{\{eventkey\}\}|\{KEY\}/gi, () => m.waKey.trim()).replace(/\{EVENT\}/g, ev);
 }
 // one exporter per timed contest (≥2 splits) and channel; same names as the Lions event (10KM_SMS, 10KM_WHATSAPP)
 function exporterPlan(contests) {
@@ -1771,12 +1773,12 @@ function renderMessages() {
   $("#smsLen").textContent = `About ${txt.length + 25} characters with a name and time filled in${txt.length + 25 > 160 ? " (more than one SMS)" : ""}.`;
   const cs = listContests().filter(c => c.timed);
   const ex = exporterPlan(cs);
-  const noAttr = S.mode === "lists" && m.wa ? cs.filter(c => { const a = attrsOf((S.rr.contests.find(x => x.ID === c.id) || {}).Attributes); return !(a.DisplayName && a.Distance) }) : [];
+  const noAttr = S.mode === "lists" && m.wa ? cs.filter(c => { const a = attrsOf((S.rr.contests.find(x => x.ID === c.id) || {}).Attributes); return !a.Distance }) : [];
   const nonFin = cs.filter(c => c.splits.length && !/^finish$/i.test(c.splits[c.splits.length - 1]));
   $("#expPreview").innerHTML = ex.length ? `<tr><th>Exporter</th><th>Sends when</th><th>Template</th></tr>` + ex.map(x => `<tr><td><b>${esc(x.Name)}</b></td><td><code>${esc(x.Filter)}</code></td><td class="small">${esc(x.Destination)}</td></tr>`).join("")
     + (nonFin.length ? `<tr><td colspan="3" class="small" style="color:var(--warn)">${esc(nonFin.map(c => c.name).join(", "))}: last split isn't called “Finish”. The templates read <code>[Finish.CHIP.TEXT]</code>; edit them under “advanced” if needed.</td></tr>` : "")
     : `<tr><td class="small">${m.sms || m.wa ? "No timed contest with at least 2 splits, so no exporters." : "Finisher messages are off."}</td></tr>`;
-  if (noAttr.length) $("#expPreview").insertAdjacentHTML("beforeend", `<tr><td colspan="3" class="small" style="color:var(--warn)">${esc(noAttr.map(c => c.name).join(", "))}: no DisplayName / Distance, so the WhatsApp badge has no category or distance. Add both in RaceResult: Contests → User Defined Attributes.</td></tr>`);
+  if (noAttr.length) $("#expPreview").insertAdjacentHTML("beforeend", `<tr><td colspan="3" class="small" style="color:var(--warn)">${esc(noAttr.map(c => c.name).join(", "))}: no Distance, so the WhatsApp badge has no distance. Add it in RaceResult: Contests → User Defined Attributes.</td></tr>`);
   const errs = msgErrors();
   updateFoot();
   return errs;
@@ -1797,7 +1799,7 @@ $("#msgCopy").onclick = async () => {
     }
     Object.assign(S.msg, got); if (from.size) saveMsg();
     renderMessages();
-    info.textContent = from.size ? `✓ ${[got.smsKey && "mTalkz key and sender ID", got.waKey && "NovaRace key"].filter(Boolean).join(" and ")} copied from ${[...from].join(", ")}. Now enter this event's own NovaRace event ID.` : "No open event has the finisher templates. Open an earlier event in RaceResult and try again.";
+    info.textContent = from.size ? `✓ ${[got.smsKey && "mTalkz key and sender ID", got.waKey && "event key"].filter(Boolean).join(" and ")} copied from ${[...from].join(", ")}. Now enter this event's own slug, and check the event key.` : "No open event has the finisher templates. Open an earlier event in RaceResult and try again.";
   } catch (e) { info.textContent = "✖ " + e.message }
   b.disabled = false;
 };
