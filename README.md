@@ -17,7 +17,7 @@ Open `index.html` in Chrome or Edge. Nothing to install. It needs internet to lo
 2. Open `index.html`, then pick the event. It finds the events open in RR at `http://localhost`; for another PC type its address, e.g. `http://192.168.1.5`.
 3. **Contests:** name, distance, timed or not, gun time. Timed contests also ask for **DisplayName** and **Distance** (pre-filled from the name and km, e.g. `10KM`); they are saved as the contest's User Defined Attributes; the WhatsApp badge shows the contest name and Distance. Quick-add buttons for 5K, 10K, half marathon, marathon and fun run.
    The event name and date are filled from the .ses event open in RaceResult (its file name if RaceResult still has a placeholder name).
-   **Who gets a podium?** is asked before the age groups: *Overall only* skips the age groups, none are created.
+   **Who gets a podium?** is asked before the age groups: *Overall only* skips the age groups, none are created. The podium lists then check only the gender: a finisher without a birth date still appears.
    **Age groups** work like RaceResult's own screen: *Same age groups for all contests* or *Separate age groups for each contest* (RaceResult's contest-specific switch). Then add each group: name, from age, to age (empty = and over), gender (men & women / men / women). "Quick fill" adds `18-34, 35-49, 50+` in one go; "Copy groups from…" and "Use these for every contest" save retyping. Overlapping groups are refused.
 4. **Startlist:** the page shows how many runners fit no age group, per contest and age range (e.g. kids under the youngest group), so you can add `Under 18` before building.
    After the build, the check compares RaceResult with the Excel runner by runner: contest, chips (Transponder1/2) and age category. Any difference is shown in red, never as ✓. Update mode also assigns age categories to runners that have none.
@@ -26,6 +26,7 @@ Open `index.html` in Chrome or Edge. Nothing to install. It needs internet to lo
 6. **Lists:** sport, podium rule (in a new setup already chosen on the Contests step) — *Overall only* (top 3 men/women per contest), *Overall + age groups* (overall top 3 men/women, then top 3 men/women per age group; overall winners not repeated) or *Age groups only* — places per podium (a builder-made podium list of the other type is removed on a rebuild), team results yes/no, chips collected yes/no, and whether to add the 00-Timer lists, an LED presenter per contest and backup special results.
 7. **Messages:** finisher SMS (mTalkz) and WhatsApp badge (NovaRace). The SMS default is the Sarjapura Run 2026 production template. The mTalkz key and the event key are not in this (public) file: type them once per browser, or use “Copy keys from an open event”. The event slug is asked for every event.
 8. **Build:** creates everything in order, imports the runners, then reads it all back and shows a check.
+   Every build also sets **Timing → Settings → Chip File** to the 3rd option (`ChipFileBibToBib` = 2). RaceResult then reads a chip only if it is assigned to a runner (Transponder 1/2 or the chip file), so the log names runners that have no chip.
 
 9. **Test:** see below.
 

@@ -1463,6 +1463,7 @@ function renderBuild() {
   $("#buildLead").textContent = `Into “${S.event.EventName}” (${S.server}/_${S.eventId}).`;
   $("#dlRR").classList.toggle("hidden", lo); $("#dlPlan").classList.toggle("hidden", lo);
   const li = lo ? [] : setupPlanLines();
+  li.push(`Timing → Settings → Chip File: <b>option 3</b> (a chip is read only if it is assigned to a runner)`);
   if (S.mode !== "update") {
     const cs = listContests(), t = cs.filter(c => c.timed);
     if (S.lr.on) li.push(`<b>Output lists</b> for ${t.length} timed contest(s) (${esc(t.map(c => c.name).join(", "))}): results, podiums (${{overall_only: "overall only", overall_ag: "overall + age groups", ag_only: "age groups only"}[S.lr.podium]}, ${S.lr.depth} places per gender), live, monitoring, investigation, exceptions, the NovaRace website upload list (2.ResultsUploadForNovaWebsite|Full Results)${S.lr.timer ? ", 00-Timer race-day checks" : ""}; missing rankings${S.lr.presenter ? "; an LED presenter per contest" : ""}${S.lr.backup ? "; backup special results" : ""}${S.lr.team === "yes" ? "; team results" : "; RaceResult's sample team lists removed"}`);
@@ -1520,6 +1521,7 @@ $("#btnBuild").onclick = async () => {
   const step = async (label, fn) => { log("… " + label); try { const r = await fn(); log("✓ " + label + (r ? " — " + r : ""), "ok"); return true } catch (e) { log("✖ " + label + ": " + e.message, "bad"); throw e } };
   try {
     if (S.mode !== "lists") await buildSetup(step);
+    await chipFileOption(step);
     if (S.mode !== "update") { log("— Lists, results & messages —"); await runListsAndMessages(step) }
     log("Next: the test race with NovaRace's own runners (press Next).", "ok");
   } catch (e) {
@@ -1528,6 +1530,23 @@ $("#btnBuild").onclick = async () => {
     try { const [c, t, s, f, a] = await Promise.all([api("contests/get"), api("timingpoints/get"), api("splits/get"), api("fields/get"), api("agegroups/get")]); Object.assign(S.rr, {contests: c, timingpoints: t, splits: s, fields: f, agegroups: a}); S.contests.forEach(c => { if (S.rr.contests.some(x => x.ID === c.id)) c.existingId = c.id }); S.courses = {}; } catch (_) {}
   } finally { btn.disabled = false; S.building = false; $("#back").disabled = false; updateFoot() }
 };
+/* Timing → Settings → Chip File: always the 3rd option (ChipFileBibToBib 0/1/2 = 1st/2nd/3rd).
+   With it a chip is only read when it is assigned to a runner, so runners without a chip are pointed out. */
+async function chipFileOption(step) {
+  const names = {names: "ChipFileBibToBib,ChipFileSearchTransponder"};
+  await step("Chip File setting: option 3 (only chips assigned to a runner are read)", async () => {
+    await api("settings/savesetting", {name: "ChipFileBibToBib"}, "2");
+    // the sub-choice under option 1 goes back to its default, as RaceResult's own page does
+    if (String((await api("settings/getsettings", names) || {}).ChipFileSearchTransponder || "0") !== "0") await api("settings/savesetting", {name: "ChipFileSearchTransponder"}, "0");
+    const now = await api("settings/getsettings", names) || {};
+    if (String(now.ChipFileBibToBib) !== "2") throw new Error("RaceResult did not keep the setting. Choose the 3rd option in Timing → Settings → Chip File.");
+    return "read back";
+  });
+  try {
+    const none = await api("data/list", {fields: JSON.stringify(["BIB"]), filter: '[TRANSPONDER1]="" AND [TRANSPONDER2]="" AND [TransponderInChipFile]=""', sort: "BIB", listformat: "JSON"});
+    if (Array.isArray(none) && none.length) log(`⚠ ${none.length} runner(s) have no chip in RaceResult, e.g. bib ${none.slice(0, 5).map(r => r[0]).join(", ")}. With option 3 their chip will not be read until it is assigned (Transponder 1/2 or the chip file).`, "warn");
+  } catch (e) { log("⚠ Could not check which runners have no chip: " + e.message, "warn") }
+}
 async function buildSetup(step) {
   const p = buildPlan();
   {
@@ -1976,6 +1995,20 @@ function engineBridge() {
         if (!x.ListName) return;
         const k = String(x.ListName).toLowerCase(); if (seen.has(k)) return; seen.add(k);
         lists.push({folder: f.path.split("/")[0], obj: normalizeAgeGroupList(x)});
+      });
+      // overall podium only and no age categories: a podium needs the gender, not the birth date.
+      // The proven lists hide a finisher without one, so that filter and the birth date / age columns go; SEX <> "" stays.
+      if (ovOnly && ev.contests.every(c => !c.timed || !c.ageGroups.length)) lists.forEach(({obj}) => {
+        if (!/podium/i.test(obj.ListName) || !Array.isArray(obj.Fields)) return;
+        const isDob = e => /^\[?DATEOFBIRTH\]?$/i.test(String(e).trim());
+        obj.Filters = (obj.Filters || []).filter(f => !isDob(f.Expression1));
+        const hasSex = obj.Fields.some(f => /^gender$/i.test(f.Label));
+        obj.Fields = obj.Fields.filter(f => {
+          if (/^age check$/i.test(f.Label) || /^\[?AGE\]?$/i.test(String(f.Expression).trim())) return false;
+          if (!isDob(f.Expression)) return true;
+          if (hasSex) return false;
+          f.Expression = "MaleFemale"; f.Label = "Gender"; return true;   // the per-contest podium shows the gender in that column
+        });
       });
       if (ovOnly) {   // age-group ranks stay plain (no podium to keep overall winners out of)
         const plain = "[FINISHED] AND [STATUS]=0";
